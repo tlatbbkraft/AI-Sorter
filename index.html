@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Sorter</title>
+</head>
+<body>
+    <h1>AI Sorter</h1>
+
+    <!-- Buttons -->
+    <button onclick="connectArduino()">Connect Arduino</button>
+    <button onclick="init()">Start AI</button>
+
+    <!-- Webcam Display -->
+    <div id="webcam-container"></div>
+
+    <!-- Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest"></script>
+
+    <script>
+        let model, webcam;
+        let writer;
+
+        // Prevents servo jitter
+        let lastCommand = "";
+        let lastTime = 0;
+
+        // STEP 1: Initialize AI + Webcam
+        async function init() {
+            const URL = "https://teachablemachine.withgoogle.com/models/UPyPfxrzH/";
+
+            model = await tmImage.load(URL + "model.json", URL + "metadata.json");
+
+            webcam = new tmImage.Webcam(200, 200, true);
+            await webcam.setup();
+            await webcam.play();
+
+            // Show webcam on screen
+            document.getElementById("webcam-container").appendChild(webcam.canvas);
+
+            window.requestAnimationFrame(loop);
+        }
+
+        // STEP 2: Continuous loop
+        async function loop() {
+            webcam.update();
+            await predict();
+            window.requestAnimationFrame(loop);
+        }
+
+        // STEP 3: Prediction + decision logic
+        async function predict() {
+            const prediction = await model.predict(webcam.canvas);
+
+            let detected = false;
+
+            for (let i = 0; i < prediction.length; i++) {
+                if (prediction[i].probability > 0.9) {
+
+                    if (prediction[i].className === "Chocolate Chip") {
+                        sendToArduino("L");
+                        detected = true;
+                    }
+                    else if (prediction[i].className === "Peanut Butter Chips") {
+                        sendToArduino("R");
+                        detected = true;
+                    }
+                }
+            }
+
+            // If nothing confidently detected → center
+            if (!detected) {
+                sendToArduino("C");
+            }
+        }
+
+        // STEP 4: Connect to Arduino
+        async function connectArduino() {
+            try {
+                const port = await navigator.serial.requestPort();
+                await port.open({ baudRate: 9600 });
+                writer = port.writable.getWriter();
+                console.log("Arduino connected");
+            } catch (error) {
+                console.error("Connection failed:", error);
+            }
+        }
+
+        // STEP 5: Send commands (with delay protection)
+        function sendToArduino(command) {
+            const now = Date.now();
+
+            if (!writer) return;
+
+            // Only send if changed and enough time passed
+            if (command !== lastCommand && now - lastTime > 500) {
+                const data = new TextEncoder().encode(command + "\n");
+                writer.write(data);
+
+                console.log("Sent:", command);
+
+                lastCommand = command;
+                lastTime = now;
+            }
+        }
+    </script>
+</body>
+</html>
